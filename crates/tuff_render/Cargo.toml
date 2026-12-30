@@ -11,3 +11,4 @@ wgpu.workspace = true
 image.workspace = true
 tuff_assets = { path = "../tuff_assets" }
 tuff_math = { path = "../tuff_math" }
+tuff_world = { path = "../tuff_world" }

@@ -94,3 +94,56 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(texel.rgb * shade, texel.a);
 }
 "#;
+
+pub const WORLD_WGSL: &str = r#"
+struct WorldUniforms {
+    view_proj: mat4x4<f32>,
+    fog_color: vec4<f32>,
+    cam_pos: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> u_world: WorldUniforms;
+
+@group(1) @binding(0)
+var t_atlas: texture_2d<f32>;
+
+@group(1) @binding(1)
+var s_atlas: sampler;
+
+struct VertexIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec3<f32>,
+};
+
+struct VertexOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) color: vec3<f32>,
+    @location(2) world_pos: vec3<f32>,
+};
+
+@vertex
+fn vs_main(in: VertexIn) -> VertexOut {
+    var out: VertexOut;
+    out.clip_pos = u_world.view_proj * vec4<f32>(in.pos, 1.0);
+    out.uv = in.uv;
+    out.color = in.color;
+    out.world_pos = in.pos;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+    let texel = textureSample(t_atlas, s_atlas, in.uv);
+    if (texel.a < 0.1) {
+        discard;
+    }
+    let lit = texel.rgb * in.color;
+    let dist = distance(in.world_pos, u_world.cam_pos.xyz);
+    let fog = clamp((dist - 88.0) / 40.0, 0.0, 1.0);
+    let rgb = mix(lit, u_world.fog_color.rgb, fog);
+    return vec4<f32>(rgb, texel.a);
+}
+"#;

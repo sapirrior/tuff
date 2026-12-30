@@ -1,11 +1,14 @@
+use crate::chunk_mesher::{WorldVertex, build_chunk_mesh};
 use crate::player_model::{PlayerVertex, build_cape_mesh, build_player_mesh};
-use crate::shaders::{PLAYER_WGSL, UI_WGSL};
+use crate::shaders::{PLAYER_WGSL, UI_WGSL, WORLD_WGSL};
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
-use tuff_assets::{CoreAssets, RgbaTexture};
+use tuff_assets::{BlockAtlas, CoreAssets, RgbaTexture};
 use tuff_math::{Mat4, Vec3};
+use tuff_world::chunk::World;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
 
@@ -66,6 +69,14 @@ struct PlayerUniforms {
     light_dir: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct WorldUniforms {
+    view_proj: [[f32; 4]; 4],
+    fog_color: [f32; 4],
+    cam_pos: [f32; 4],
+}
+
 pub struct GpuTexture {
     bind_group: wgpu::BindGroup,
 }
@@ -93,6 +104,12 @@ pub struct TuffRenderer {
     player_pipeline: wgpu::RenderPipeline,
     player_uniform_buf: wgpu::Buffer,
     player_uniform_bg: wgpu::BindGroup,
+
+    world_pipeline: wgpu::RenderPipeline,
+    world_uniform_buf: wgpu::Buffer,
+    world_uniform_bg: wgpu::BindGroup,
+    atlas_tex: Option<usize>,
+    chunk_meshes: HashMap<(i32, i32), (wgpu::Buffer, u32)>,
 
     textures: Vec<GpuTexture>,
     white_tex: usize,
@@ -331,6 +348,66 @@ impl TuffRenderer {
             cache: None,
         });
 
+        let world_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("world_uniform_buf"),
+            contents: &[0u8; std::mem::size_of::<WorldUniforms>()],
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let world_uniform_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("world_uniform_bg"),
+            layout: &ui_uniform_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: world_uniform_buf.as_entire_binding(),
+            }],
+        });
+        let world_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("world_shader"),
+            source: wgpu::ShaderSource::Wgsl(WORLD_WGSL.into()),
+        });
+        let world_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("world_pipeline"),
+            layout: Some(&ui_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &world_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<WorldVertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3,
+                        1 => Float32x2,
+                        2 => Float32x3
+                    ],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &world_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth24Plus,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let mut renderer = Self {
             surface,
             device,
@@ -345,6 +422,11 @@ impl TuffRenderer {
             player_pipeline,
             player_uniform_buf,
             player_uniform_bg,
+            world_pipeline,
+            world_uniform_buf,
+            world_uniform_bg,
+            atlas_tex: None,
+            chunk_meshes: HashMap::new(),
             textures: Vec::new(),
             white_tex: 0,
             ascii_tex: None,
@@ -400,6 +482,160 @@ impl TuffRenderer {
 
     pub fn has_core_assets(&self) -> bool {
         self.ascii_tex.is_some()
+    }
+
+    pub fn load_block_atlas(&mut self, atlas: &BlockAtlas) {
+        self.atlas_tex = Some(self.upload_rgba(&atlas.texture));
+    }
+
+    pub fn clear_world_meshes(&mut self) {
+        self.chunk_meshes.clear();
+    }
+
+    pub fn rebuild_dirty_chunks(&mut self, world: &mut World, atlas: &BlockAtlas, max_per_frame: usize) {
+        let dirty: Vec<(i32, i32)> = world
+            .chunks
+            .iter()
+            .filter(|(_, col)| col.dirty_mesh)
+            .map(|(k, _)| *k)
+            .take(max_per_frame)
+            .collect();
+
+        for (cx, cz) in dirty {
+            let verts = build_chunk_mesh(world, cx, cz, atlas);
+            if verts.is_empty() {
+                self.chunk_meshes.remove(&(cx, cz));
+            } else {
+                let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("chunk_vbuf"),
+                    contents: WorldVertex::as_bytes(&verts),
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                self.chunk_meshes.insert((cx, cz), (buf, verts.len() as u32));
+            }
+            if let Some(col) = world.chunks.get_mut(&(cx, cz)) {
+                col.dirty_mesh = false;
+            }
+        }
+    }
+
+    pub fn render_world_frame(&mut self, cam_pos: Vec3, yaw_deg: f32, pitch_deg: f32) -> Result<(), String> {
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            _ => return Ok(()),
+        };
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+
+        let aspect = (self.config.width as f32 / self.config.height.max(1) as f32).max(0.1);
+        let proj = Mat4::perspective_rh(70.0_f32.to_radians(), aspect, 0.05, 256.0);
+        let yaw_rad = yaw_deg.to_radians();
+        let pitch_rad = pitch_deg.to_radians();
+        let forward = Vec3::new(
+            -yaw_rad.sin() * pitch_rad.cos(),
+            -pitch_rad.sin(),
+            yaw_rad.cos() * pitch_rad.cos(),
+        );
+        let view_mat = Mat4::look_at_rh(cam_pos, cam_pos + forward, Vec3::new(0.0, 1.0, 0.0));
+        let vp = proj * view_mat;
+        let sky = [0.49, 0.69, 1.0, 1.0];
+        let uniforms = WorldUniforms {
+            view_proj: vp.cols,
+            fog_color: sky,
+            cam_pos: [cam_pos.x, cam_pos.y, cam_pos.z, 1.0],
+        };
+        self.queue.write_buffer(&self.world_uniform_buf, 0, unsafe {
+            std::slice::from_raw_parts(
+                (&uniforms as *const WorldUniforms).cast::<u8>(),
+                std::mem::size_of::<WorldUniforms>(),
+            )
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("tuff_world_encoder"),
+            });
+
+        // Pass 1: 3D World Chunks
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("world_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: sky[0] as f64,
+                            g: sky[1] as f64,
+                            b: sky[2] as f64,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            if let Some(atlas_id) = self.atlas_tex {
+                pass.set_pipeline(&self.world_pipeline);
+                pass.set_bind_group(0, &self.world_uniform_bg, &[]);
+                pass.set_bind_group(1, &self.textures[atlas_id].bind_group, &[]);
+                for (buf, count) in self.chunk_meshes.values() {
+                    pass.set_vertex_buffer(0, buf.slice(..));
+                    pass.draw(0..*count, 0..1);
+                }
+            }
+        }
+
+        // Pass 2: 2D HUD overlay (crosshair, debug text, chat)
+        if !self.ui_vertices.is_empty() {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("hud_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            let vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("hud_vbuf"),
+                contents: UiVertex::as_bytes(&self.ui_vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            pass.set_pipeline(&self.ui_pipeline);
+            pass.set_bind_group(0, &self.ui_uniform_bg, &[]);
+            pass.set_vertex_buffer(0, vbuf.slice(..));
+            for batch in &self.ui_batches {
+                pass.set_bind_group(1, &self.textures[batch.tex_id].bind_group, &[]);
+                pass.draw(batch.start..(batch.start + batch.count), 0..1);
+            }
+        }
+
+        self.queue.submit(Some(encoder.finish()));
+        self.queue.present(frame);
+        Ok(())
     }
 
     fn upload_rgba(&mut self, tex: &RgbaTexture) -> usize {
