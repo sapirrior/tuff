@@ -1,4 +1,8 @@
-//! Exact Minecraft 1.8.9 math helpers and lightweight rendering vectors/matrices.
+//! Exact Minecraft 1.8.9 math helpers, physics, and lightweight rendering vectors/matrices.
+
+pub mod aabb;
+pub mod math_helper;
+pub mod physics;
 
 use std::ops::{Add, Mul, Sub};
 
