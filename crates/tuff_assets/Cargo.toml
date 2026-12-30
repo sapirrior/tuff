@@ -1,0 +1,10 @@
+[package]
+name = "tuff_assets"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+zip.workspace = true
+image.workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "tuff_render"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+winit.workspace = true
+wgpu.workspace = true
+image.workspace = true
+tuff_assets = { path = "../tuff_assets" }
+tuff_math = { path = "../tuff_math" }

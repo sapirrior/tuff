@@ -1,0 +1,12 @@
+[package]
+name = "tuff_client"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+winit.workspace = true
+tuff_auth = { path = "../tuff_auth" }
+tuff_assets = { path = "../tuff_assets" }
+tuff_render = { path = "../tuff_render" }
