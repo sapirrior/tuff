@@ -82,6 +82,15 @@ pub struct GpuTexture {
 }
 
 #[derive(Clone, Copy)]
+pub struct RemotePlayerDraw {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+#[derive(Clone, Copy)]
 struct UiBatch {
     tex_id: usize,
     start: u32,
@@ -519,7 +528,13 @@ impl TuffRenderer {
         }
     }
 
-    pub fn render_world_frame(&mut self, cam_pos: Vec3, yaw_deg: f32, pitch_deg: f32) -> Result<(), String> {
+    pub fn render_world_frame(
+        &mut self,
+        cam_pos: Vec3,
+        yaw_deg: f32,
+        pitch_deg: f32,
+        remote_players: &[RemotePlayerDraw],
+    ) -> Result<(), String> {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -597,6 +612,45 @@ impl TuffRenderer {
                 for (buf, count) in self.chunk_meshes.values() {
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..*count, 0..1);
+                }
+            }
+
+            if let Some(skin_id) = self.skin_tex
+                && !remote_players.is_empty()
+            {
+                let pu = PlayerUniforms {
+                    mvp: vp.cols,
+                    light_dir: [0.35, 0.75, 0.85, 0.0],
+                };
+                self.queue.write_buffer(&self.player_uniform_buf, 0, unsafe {
+                    std::slice::from_raw_parts(
+                        (&pu as *const PlayerUniforms).cast::<u8>(),
+                        std::mem::size_of::<PlayerUniforms>(),
+                    )
+                });
+                pass.set_pipeline(&self.player_pipeline);
+                pass.set_bind_group(0, &self.player_uniform_bg, &[]);
+                pass.set_bind_group(1, &self.textures[skin_id].bind_group, &[]);
+                for rp in remote_players {
+                    let mut verts = build_player_mesh(
+                        false,
+                        -rp.yaw.to_radians() + std::f32::consts::PI,
+                        0.0,
+                        rp.pitch.to_radians(),
+                        0.0,
+                    );
+                    for v in &mut verts {
+                        v.pos[0] += rp.x;
+                        v.pos[1] += rp.y;
+                        v.pos[2] += rp.z;
+                    }
+                    let vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("remote_player_vbuf"),
+                        contents: PlayerVertex::as_bytes(&verts),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    });
+                    pass.set_vertex_buffer(0, vbuf.slice(..));
+                    pass.draw(0..verts.len() as u32, 0..1);
                 }
             }
         }

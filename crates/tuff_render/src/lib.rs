@@ -5,4 +5,4 @@ pub mod player_model;
 pub mod renderer;
 pub mod shaders;
 
-pub use renderer::TuffRenderer;
+pub use renderer::{RemotePlayerDraw, TuffRenderer};
