@@ -22,6 +22,10 @@ impl PacketWriter {
         self.buf.extend_from_slice(&v.to_be_bytes());
     }
 
+    pub fn write_i16(&mut self, v: i16) {
+        self.buf.extend_from_slice(&v.to_be_bytes());
+    }
+
     pub fn write_i32(&mut self, v: i32) {
         self.buf.extend_from_slice(&v.to_be_bytes());
     }
@@ -57,6 +61,13 @@ impl PacketWriter {
         self.buf.extend_from_slice(s.as_bytes());
     }
 
+    pub fn write_position(&mut self, x: i32, y: i32, z: i32) {
+        let val = (((x as i64) & 0x3FFFFFF) << 38)
+            | (((y as i64) & 0xFFF) << 26)
+            | ((z as i64) & 0x3FFFFFF);
+        self.write_i64(val);
+    }
+
     pub fn write_bytes(&mut self, bytes: &[u8]) {
         self.buf.extend_from_slice(bytes);
     }
@@ -81,6 +92,10 @@ impl<'a> PacketReader<'a> {
         let mut b = [0u8; 1];
         self.cursor.read_exact(&mut b).map_err(|e| e.to_string())?;
         Ok(b[0])
+    }
+
+    pub fn read_i8(&mut self) -> Result<i8, String> {
+        Ok(self.read_u8()? as i8)
     }
 
     pub fn read_bool(&mut self) -> Result<bool, String> {
@@ -160,6 +175,12 @@ impl<'a> PacketReader<'a> {
         let z = (val << 38 >> 38) as i32;
         let y = if y >= 2048 { y - 4096 } else { y };
         Ok((x, y, z))
+    }
+
+    pub fn read_uuid(&mut self) -> Result<[u8; 16], String> {
+        let mut b = [0u8; 16];
+        self.cursor.read_exact(&mut b).map_err(|e| e.to_string())?;
+        Ok(b)
     }
 
     pub fn read_remaining(&mut self) -> Vec<u8> {
