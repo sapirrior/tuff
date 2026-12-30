@@ -471,6 +471,15 @@ impl TuffRenderer {
         self.depth_view = create_depth_view(&self.device, width, height);
     }
 
+    pub fn set_vsync(&mut self, vsync: bool) {
+        self.config.present_mode = if vsync {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        self.surface.configure(&self.device, &self.config);
+    }
+
     pub fn load_core_assets(&mut self, assets: &CoreAssets) {
         self.ascii_tex = Some(self.upload_rgba(&assets.ascii_font));
         self.ascii_widths = assets.ascii_widths;
@@ -533,6 +542,8 @@ impl TuffRenderer {
         cam_pos: Vec3,
         yaw_deg: f32,
         pitch_deg: f32,
+        fov_deg: f32,
+        render_distance_chunks: i32,
         remote_players: &[RemotePlayerDraw],
     ) -> Result<(), String> {
         let frame = match self.surface.get_current_texture() {
@@ -545,7 +556,7 @@ impl TuffRenderer {
             .create_view(&wgpu::TextureViewDescriptor::default());
 
         let aspect = (self.config.width as f32 / self.config.height.max(1) as f32).max(0.1);
-        let proj = Mat4::perspective_rh(70.0_f32.to_radians(), aspect, 0.05, 256.0);
+        let proj = Mat4::perspective_rh(fov_deg.to_radians(), aspect, 0.05, 512.0);
         let yaw_rad = yaw_deg.to_radians();
         let pitch_rad = pitch_deg.to_radians();
         let forward = Vec3::new(
@@ -609,9 +620,15 @@ impl TuffRenderer {
                 pass.set_pipeline(&self.world_pipeline);
                 pass.set_bind_group(0, &self.world_uniform_bg, &[]);
                 pass.set_bind_group(1, &self.textures[atlas_id].bind_group, &[]);
-                for (buf, count) in self.chunk_meshes.values() {
-                    pass.set_vertex_buffer(0, buf.slice(..));
-                    pass.draw(0..*count, 0..1);
+                let cam_cx = (cam_pos.x / 16.0).floor() as i32;
+                let cam_cz = (cam_pos.z / 16.0).floor() as i32;
+                for (&(cx, cz), (buf, count)) in &self.chunk_meshes {
+                    if (cx - cam_cx).abs() <= render_distance_chunks
+                        && (cz - cam_cz).abs() <= render_distance_chunks
+                    {
+                        pass.set_vertex_buffer(0, buf.slice(..));
+                        pass.draw(0..*count, 0..1);
+                    }
                 }
             }
 
