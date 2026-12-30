@@ -28,7 +28,7 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 use crate::audio::SoundEngine;
 use crate::game_loop::{handle_left_click_in_game, handle_right_click_in_game, tick_in_game};
 use crate::options::{GameOptions, load_options, save_options};
-use crate::screens::{Rect, multiplayer_layout, options_layout, render_screen, title_layout};
+use crate::screens::{Rect, multiplayer_layout, options_layout, render_screen, title_layout, ui_scale};
 
 pub enum BgEvent {
     DownloadProgress(DownloadProgress),
@@ -494,16 +494,18 @@ impl TuffApp {
                 }
             }
             ScreenState::Multiplayer => {
+                let s = ui_scale(wf, hf);
+                let list_w = (520.0 * s).min(wf - 32.0);
                 let mp = multiplayer_layout(wf, hf);
                 self.editing_direct_addr = false;
-                let mut y = 84.0;
+                let mut y = 84.0 * s;
                 for idx in 0..self.servers.len() {
-                    let row = Rect { x: mp.list_x, y, w: 520.0, h: 52.0 };
+                    let row = Rect { x: mp.list_x, y, w: list_w, h: 52.0 * s };
                     if row.contains(mx, my) {
                         self.selected_server = Some(idx);
                         return;
                     }
-                    y += 60.0;
+                    y += 60.0 * s;
                 }
                 if mp.addr_box.contains(mx, my) {
                     self.editing_direct_addr = true;

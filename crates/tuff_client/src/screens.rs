@@ -31,26 +31,33 @@ pub struct TitleLayout {
     pub menu_cx: f32,
 }
 
-pub fn title_layout(w: f32, h: f32) -> TitleLayout {
-    let menu_cx = w * 0.36;
-    let btn_w = 240.0;
-    let btn_h = 28.0;
-    let start_y = h * 0.42;
-    let gap = 36.0;
+pub fn ui_scale(wf: f32, hf: f32) -> f32 {
+    (wf / 1280.0).min(hf / 720.0).clamp(0.55, 1.8)
+}
 
-    let panel_w = 240.0;
+pub fn title_layout(w: f32, h: f32) -> TitleLayout {
+    let s = ui_scale(w, h);
+    let menu_cx = w * 0.36;
+    let btn_w = 240.0 * s;
+    let btn_h = 28.0 * s;
+    let start_y = h * 0.42;
+    let gap = 36.0 * s;
+    let half_w = (btn_w - 8.0 * s) * 0.5;
+
+    let panel_w = 240.0 * s;
     let panel_x = w * 0.78 - panel_w * 0.5;
     let panel_y = h * 0.16;
     let panel_h = h * 0.72;
+    let pad = 16.0 * s;
 
     TitleLayout {
         multiplayer: Rect { x: menu_cx - btn_w * 0.5, y: start_y, w: btn_w, h: btn_h },
         resource_packs: Rect { x: menu_cx - btn_w * 0.5, y: start_y + gap, w: btn_w, h: btn_h },
-        options: Rect { x: menu_cx - btn_w * 0.5, y: start_y + gap * 2.0, w: 116.0, h: btn_h },
-        quit: Rect { x: menu_cx + 4.0, y: start_y + gap * 2.0, w: 116.0, h: btn_h },
-        name_tab: Rect { x: panel_x + 16.0, y: panel_y + 16.0, w: panel_w - 32.0, h: 28.0 },
-        skin_box: Rect { x: panel_x + 16.0, y: panel_y + 52.0, w: panel_w - 32.0, h: panel_h - 110.0 },
-        auth_btn: Rect { x: panel_x + 16.0, y: panel_y + panel_h - 44.0, w: panel_w - 32.0, h: 28.0 },
+        options: Rect { x: menu_cx - btn_w * 0.5, y: start_y + gap * 2.0, w: half_w, h: btn_h },
+        quit: Rect { x: menu_cx + 4.0 * s, y: start_y + gap * 2.0, w: half_w, h: btn_h },
+        name_tab: Rect { x: panel_x + pad, y: panel_y + pad, w: panel_w - pad * 2.0, h: 28.0 * s },
+        skin_box: Rect { x: panel_x + pad, y: panel_y + 52.0 * s, w: panel_w - pad * 2.0, h: panel_h - 110.0 * s },
+        auth_btn: Rect { x: panel_x + pad, y: panel_y + panel_h - 44.0 * s, w: panel_w - pad * 2.0, h: 28.0 * s },
         panel: Rect { x: panel_x, y: panel_y, w: panel_w, h: panel_h },
         menu_cx,
     }
@@ -66,14 +73,19 @@ pub struct MultiplayerLayout {
 }
 
 pub fn multiplayer_layout(wf: f32, hf: f32) -> MultiplayerLayout {
-    let list_x = wf * 0.5 - 260.0;
+    let s = ui_scale(wf, hf);
+    let list_w = (520.0 * s).min(wf - 32.0);
+    let list_x = (wf - list_w) * 0.5;
+    let btn_h = 28.0 * s;
+    let direct_w = 120.0 * s;
+    let third_w = (list_w - 20.0 * s) / 3.0;
     MultiplayerLayout {
         list_x,
-        addr_box: Rect { x: list_x, y: hf - 128.0, w: 390.0, h: 28.0 },
-        direct_btn: Rect { x: list_x + 400.0, y: hf - 128.0, w: 120.0, h: 28.0 },
-        join_btn: Rect { x: list_x, y: hf - 84.0, w: 165.0, h: 28.0 },
-        refresh_btn: Rect { x: list_x + 178.0, y: hf - 84.0, w: 165.0, h: 28.0 },
-        back_btn: Rect { x: list_x + 356.0, y: hf - 84.0, w: 164.0, h: 28.0 },
+        addr_box: Rect { x: list_x, y: hf - 128.0 * s, w: list_w - direct_w - 10.0 * s, h: btn_h },
+        direct_btn: Rect { x: list_x + list_w - direct_w, y: hf - 128.0 * s, w: direct_w, h: btn_h },
+        join_btn: Rect { x: list_x, y: hf - 84.0 * s, w: third_w, h: btn_h },
+        refresh_btn: Rect { x: list_x + third_w + 10.0 * s, y: hf - 84.0 * s, w: third_w, h: btn_h },
+        back_btn: Rect { x: list_x + (third_w + 10.0 * s) * 2.0, y: hf - 84.0 * s, w: third_w, h: btn_h },
     }
 }
 
@@ -133,7 +145,7 @@ pub fn options_layout(wf: f32, hf: f32) -> OptionsLayout {
 fn render_options(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idle_time: f32) {
     let renderer = app.renderer.as_mut().unwrap();
     let ol = options_layout(wf, hf);
-    renderer.draw_rect(0.0, 0.0, wf, hf, [0.09, 0.11, 0.15, 1.0]);
+    renderer.draw_gradient_rect(0.0, 0.0, wf, hf, [0.07, 0.09, 0.14, 1.0], [0.13, 0.17, 0.24, 1.0]);
     let title = "Options";
     let tw = renderer.measure_text(title, 2.0);
     renderer.draw_text(title, (wf - tw) * 0.5, 28.0, 2.0, [1.0; 4]);
@@ -176,10 +188,13 @@ fn render_downloading(renderer: &mut TuffRenderer, wf: f32, hf: f32, ratio: f32,
 
 fn render_title(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idle_time: f32) {
     let renderer = app.renderer.as_mut().unwrap();
+    let s = ui_scale(wf, hf);
     let layout = title_layout(wf, hf);
 
-    renderer.draw_rect(0.0, 0.0, wf, hf, [0.14, 0.18, 0.25, 1.0]);
-    renderer.draw_minecraft_logo(layout.menu_cx, hf * 0.14, 1.15);
+    // Modern layered slate-indigo gradient backdrop
+    renderer.draw_gradient_rect(0.0, 0.0, wf, hf, [0.07, 0.09, 0.14, 1.0], [0.13, 0.17, 0.24, 1.0]);
+    renderer.draw_rect(0.0, 0.0, wf, 3.0 * s, [0.32, 0.62, 0.96, 0.85]);
+    renderer.draw_minecraft_logo(layout.menu_cx, hf * 0.14, 1.15 * s);
 
     renderer.draw_vanilla_button(
         layout.multiplayer.x, layout.multiplayer.y, layout.multiplayer.w, layout.multiplayer.h,
@@ -198,14 +213,16 @@ fn render_title(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idle_time
         "Quit Game", layout.quit.contains(mx, my), false,
     );
 
-    renderer.draw_rect(layout.panel.x, layout.panel.y, layout.panel.w, layout.panel.h, [0.06, 0.07, 0.09, 0.72]);
+    // Modern profile card
+    renderer.draw_rect(layout.panel.x - 1.0, layout.panel.y - 1.0, layout.panel.w + 2.0, layout.panel.h + 2.0, [0.28, 0.36, 0.48, 0.45]);
+    renderer.draw_gradient_rect(layout.panel.x, layout.panel.y, layout.panel.w, layout.panel.h, [0.09, 0.11, 0.16, 0.92], [0.06, 0.08, 0.11, 0.92]);
 
     let name_bg = if app.editing_name {
-        [0.18, 0.24, 0.34, 0.95]
+        [0.18, 0.28, 0.42, 0.95]
     } else if layout.name_tab.contains(mx, my) {
-        [0.16, 0.18, 0.22, 0.9]
+        [0.17, 0.21, 0.28, 0.95]
     } else {
-        [0.11, 0.12, 0.15, 0.9]
+        [0.12, 0.14, 0.19, 0.95]
     };
     renderer.draw_rect(layout.name_tab.x, layout.name_tab.y, layout.name_tab.w, layout.name_tab.h, name_bg);
 
@@ -216,8 +233,12 @@ fn render_title(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idle_time
     } else {
         format!("{} (Offline)", app.account.username())
     };
-    let tw = renderer.measure_text(&name_label, 1.3);
-    renderer.draw_text(&name_label, layout.name_tab.x + (layout.name_tab.w - tw) * 0.5, layout.name_tab.y + 9.0, 1.3, [1.0; 4]);
+    let text_scale = 1.25 * s;
+    let tw = renderer.measure_text(&name_label, text_scale);
+    renderer.draw_text(&name_label, layout.name_tab.x + (layout.name_tab.w - tw) * 0.5, layout.name_tab.y + 9.0 * s, text_scale, [1.0; 4]);
+
+    let is_slim = matches!(app.account, AccountSession::Microsoft { is_slim: true, .. });
+    renderer.draw_2d_skin(layout.skin_box.x, layout.skin_box.y, layout.skin_box.w, layout.skin_box.h, is_slim);
 
     let auth_label = if app.auth_in_progress {
         "Logging in..."
@@ -232,39 +253,27 @@ fn render_title(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idle_time
     );
 
     if let Some(status) = &app.auth_status {
-        renderer.draw_text(status, layout.panel.x, layout.panel.y + layout.panel.h + 10.0, 1.1, [0.95, 0.85, 0.45, 1.0]);
+        renderer.draw_text(status, layout.panel.x, layout.panel.y + layout.panel.h + 10.0 * s, 1.1 * s, [0.95, 0.85, 0.45, 1.0]);
     }
-    renderer.draw_text("Minecraft 1.8.9 (tuff)", 8.0, hf - 18.0, 1.2, [0.85, 0.85, 0.85, 1.0]);
+    renderer.draw_text("Minecraft 1.8.9 (tuff)", 8.0 * s, hf - 18.0 * s, 1.2 * s, [0.85, 0.85, 0.85, 1.0]);
 
-    let skin_cx = layout.skin_box.x + layout.skin_box.w * 0.5;
-    let skin_cy = layout.skin_box.y + layout.skin_box.h * 0.35;
-    let head_yaw = ((mx - skin_cx) / (wf * 0.5)).clamp(-0.8, 0.8);
-    let head_pitch = ((my - skin_cy) / (hf * 0.5)).clamp(-0.5, 0.5);
-    let is_slim = matches!(app.account, AccountSession::Microsoft { is_slim: true, .. });
-
-    let _ = renderer.render_frame(
-        [0.14, 0.18, 0.25, 1.0],
-        Some([layout.skin_box.x, layout.skin_box.y, layout.skin_box.w, layout.skin_box.h]),
-        is_slim,
-        app.body_yaw,
-        head_yaw,
-        head_pitch,
-        idle_time,
-    );
+    let _ = renderer.render_frame([0.07, 0.09, 0.14, 1.0], None, false, 0.0, 0.0, 0.0, idle_time);
 }
 
 fn render_multiplayer(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idle_time: f32) {
     let renderer = app.renderer.as_mut().unwrap();
+    let s = ui_scale(wf, hf);
     let mp = multiplayer_layout(wf, hf);
+    let list_w = (520.0 * s).min(wf - 32.0);
 
-    renderer.draw_rect(0.0, 0.0, wf, hf, [0.09, 0.11, 0.15, 1.0]);
+    renderer.draw_gradient_rect(0.0, 0.0, wf, hf, [0.07, 0.09, 0.14, 1.0], [0.13, 0.17, 0.24, 1.0]);
     let title = "Play Multiplayer";
-    let tw = renderer.measure_text(title, 2.0);
-    renderer.draw_text(title, (wf - tw) * 0.5, 28.0, 2.0, [1.0; 4]);
+    let tw = renderer.measure_text(title, 2.0 * s);
+    renderer.draw_text(title, (wf - tw) * 0.5, 28.0 * s, 2.0 * s, [1.0; 4]);
 
-    let mut y = 84.0;
+    let mut y = 84.0 * s;
     for (idx, srv) in app.servers.iter().enumerate() {
-        let row = Rect { x: mp.list_x, y, w: 520.0, h: 52.0 };
+        let row = Rect { x: mp.list_x, y, w: list_w, h: 52.0 * s };
         let bg = if app.selected_server == Some(idx) {
             [0.20, 0.26, 0.36, 0.95]
         } else if row.contains(mx, my) {
@@ -282,8 +291,8 @@ fn render_multiplayer(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idl
             None => "Pinging...".to_string(),
         };
         let ptw = renderer.measure_text(&ping_txt, 1.2);
-        renderer.draw_text(&ping_txt, row.x + row.w - ptw - 12.0, row.y + 18.0, 1.2, [0.65, 0.92, 0.65, 1.0]);
-        y += 60.0;
+        renderer.draw_text(&ping_txt, row.x + row.w - ptw - 12.0 * s, row.y + 18.0 * s, 1.2 * s, [0.65, 0.92, 0.65, 1.0]);
+        y += 60.0 * s;
     }
 
     let addr_bg = if app.editing_direct_addr { [0.18, 0.24, 0.34, 1.0] } else { [0.08, 0.09, 0.12, 1.0] };
@@ -304,7 +313,7 @@ fn render_multiplayer(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idl
 
 fn render_resource_packs(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idle_time: f32) {
     let renderer = app.renderer.as_mut().unwrap();
-    renderer.draw_rect(0.0, 0.0, wf, hf, [0.09, 0.11, 0.15, 1.0]);
+    renderer.draw_gradient_rect(0.0, 0.0, wf, hf, [0.07, 0.09, 0.14, 1.0], [0.13, 0.17, 0.24, 1.0]);
     let title = "Select Resource Pack";
     let tw = renderer.measure_text(title, 2.0);
     renderer.draw_text(title, (wf - tw) * 0.5, 28.0, 2.0, [1.0; 4]);
