@@ -1,6 +1,6 @@
 use crate::chunk_mesher::{WorldVertex, build_chunk_mesh};
 use crate::player_model::{PlayerVertex, build_cape_mesh, build_player_mesh};
-use crate::shaders::{PLAYER_WGSL, UI_WGSL, WORLD_WGSL};
+use crate::shaders::{PANORAMA_WGSL, PLAYER_WGSL, UI_WGSL, WORLD_WGSL};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -119,6 +119,12 @@ pub struct TuffRenderer {
     world_uniform_bg: wgpu::BindGroup,
     atlas_tex: Option<usize>,
     chunk_meshes: HashMap<(i32, i32), (wgpu::Buffer, u32)>,
+
+    pano_pipeline: wgpu::RenderPipeline,
+    pano_uniform_buf: wgpu::Buffer,
+    pano_uniform_bg: wgpu::BindGroup,
+    pano_texs: Option<[usize; 6]>,
+    linear_sampler: wgpu::Sampler,
 
     textures: Vec<GpuTexture>,
     white_tex: usize,
@@ -417,6 +423,61 @@ impl TuffRenderer {
             cache: None,
         });
 
+        let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("tuff_linear_sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let pano_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("pano_uniform_buf"),
+            contents: &[0u8; 64],
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let pano_uniform_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pano_uniform_bg"),
+            layout: &ui_uniform_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: pano_uniform_buf.as_entire_binding(),
+            }],
+        });
+        let pano_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("pano_shader"),
+            source: wgpu::ShaderSource::Wgsl(PANORAMA_WGSL.into()),
+        });
+        let pano_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("pano_pipeline"),
+            layout: Some(&ui_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &pano_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 20,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2],
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &pano_shader,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+
         let mut renderer = Self {
             surface,
             device,
@@ -436,6 +497,11 @@ impl TuffRenderer {
             world_uniform_bg,
             atlas_tex: None,
             chunk_meshes: HashMap::new(),
+            pano_pipeline,
+            pano_uniform_buf,
+            pano_uniform_bg,
+            pano_texs: None,
+            linear_sampler,
             textures: Vec::new(),
             white_tex: 0,
             ascii_tex: None,
@@ -485,6 +551,14 @@ impl TuffRenderer {
         self.ascii_widths = assets.ascii_widths;
         self.widgets_tex = Some(self.upload_rgba(&assets.widgets));
         self.logo_tex = Some(self.upload_rgba(&assets.minecraft_logo));
+        self.pano_texs = Some([
+            self.upload_rgba_linear(&assets.panorama[0]),
+            self.upload_rgba_linear(&assets.panorama[1]),
+            self.upload_rgba_linear(&assets.panorama[2]),
+            self.upload_rgba_linear(&assets.panorama[3]),
+            self.upload_rgba_linear(&assets.panorama[4]),
+            self.upload_rgba_linear(&assets.panorama[5]),
+        ]);
         if self.skin_tex.is_none() {
             self.skin_tex = Some(self.upload_rgba(&assets.steve_skin));
         }
@@ -710,6 +784,14 @@ impl TuffRenderer {
     }
 
     fn upload_rgba(&mut self, tex: &RgbaTexture) -> usize {
+        self.upload_rgba_with_sampler(tex, false)
+    }
+
+    fn upload_rgba_linear(&mut self, tex: &RgbaTexture) -> usize {
+        self.upload_rgba_with_sampler(tex, true)
+    }
+
+    fn upload_rgba_with_sampler(&mut self, tex: &RgbaTexture, linear: bool) -> usize {
         let size = wgpu::Extent3d {
             width: tex.width,
             height: tex.height,
@@ -752,7 +834,11 @@ impl TuffRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.nearest_sampler),
+                    resource: wgpu::BindingResource::Sampler(if linear {
+                        &self.linear_sampler
+                    } else {
+                        &self.nearest_sampler
+                    }),
                 },
             ],
         });
@@ -876,6 +962,108 @@ impl TuffRenderer {
         // Right leg & Left leg
         self.push_quad(skin_id, cx - 4.0 * px, top + 20.0 * px, 4.0 * px, 12.0 * px, [4.0 / 64.0, 20.0 / 64.0, 8.0 / 64.0, 32.0 / 64.0], [1.0; 4]);
         self.push_quad(skin_id, cx, top + 20.0 * px, 4.0 * px, 12.0 * px, [20.0 / 64.0, 52.0 / 64.0, 24.0 / 64.0, 64.0 / 64.0], [1.0; 4]);
+    }
+
+    pub fn draw_rich_button(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        label: &str,
+        hovered: bool,
+        disabled: bool,
+        accent: [f32; 4],
+    ) {
+        let border = if disabled {
+            [0.20, 0.22, 0.26, 0.7]
+        } else if hovered {
+            accent
+        } else {
+            [0.32, 0.38, 0.48, 0.75]
+        };
+        let top = if disabled {
+            [0.10, 0.11, 0.14, 0.85]
+        } else if hovered {
+            [0.18, 0.23, 0.33, 0.96]
+        } else {
+            [0.13, 0.16, 0.22, 0.92]
+        };
+        let bot = if disabled {
+            [0.08, 0.09, 0.11, 0.85]
+        } else if hovered {
+            [0.13, 0.17, 0.25, 0.96]
+        } else {
+            [0.09, 0.11, 0.16, 0.92]
+        };
+        self.draw_rect(x - 1.0, y - 1.0, w + 2.0, h + 2.0, border);
+        self.draw_gradient_rect(x, y, w, h, top, bot);
+        if hovered && !disabled {
+            self.draw_rect(x, y, 3.0, h, accent);
+        }
+
+        let text_color = if disabled {
+            [0.52, 0.54, 0.58, 1.0]
+        } else if hovered {
+            [1.0, 1.0, 1.0, 1.0]
+        } else {
+            [0.90, 0.92, 0.96, 1.0]
+        };
+        let scale = (h / 22.0).max(0.8);
+        let tw = self.measure_text(label, scale);
+        self.draw_text(
+            label,
+            x + (w - tw) * 0.5,
+            y + (h - 8.0 * scale) * 0.5,
+            scale,
+            text_color,
+        );
+    }
+
+    pub fn draw_panel(&mut self, x: f32, y: f32, w: f32, h: f32, border: [f32; 4]) {
+        self.draw_rect(x - 1.0, y - 1.0, w + 2.0, h + 2.0, border);
+        self.draw_gradient_rect(
+            x,
+            y,
+            w,
+            h,
+            [0.07, 0.09, 0.13, 0.88],
+            [0.05, 0.06, 0.09, 0.92],
+        );
+    }
+
+    pub fn draw_signal_bars(&mut self, x: f32, y: f32, s: f32, latency_ms: u64, online: bool) {
+        let bars = if !online {
+            0
+        } else if latency_ms < 80 {
+            5
+        } else if latency_ms < 150 {
+            4
+        } else if latency_ms < 250 {
+            3
+        } else if latency_ms < 400 {
+            2
+        } else {
+            1
+        };
+        let active_col = if bars >= 4 {
+            [0.32, 0.88, 0.42, 1.0]
+        } else if bars >= 2 {
+            [0.95, 0.78, 0.25, 1.0]
+        } else {
+            [0.92, 0.30, 0.30, 1.0]
+        };
+        for i in 0..5 {
+            let bh = (4.0 + i as f32 * 2.4) * s;
+            let bx = x + i as f32 * 3.5 * s;
+            let by = y + (14.0 * s - bh);
+            let col = if i < bars {
+                active_col
+            } else {
+                [0.25, 0.28, 0.34, 0.7]
+            };
+            self.draw_rect(bx, by, 2.4 * s, bh, col);
+        }
     }
 
     pub fn draw_minecraft_logo(&mut self, cx: f32, top_y: f32, scale: f32) {
@@ -1014,7 +1202,21 @@ impl TuffRenderer {
                 label: Some("tuff_frame_encoder"),
             });
 
-        // Pass 1: Clear + 2D UI
+        // Pass 1: Clear + optional 1.8.9 Panorama + 2D UI
+        let pano_vp = if player_viewport.is_none() && self.pano_texs.is_some() {
+            let aspect = (self.config.width as f32 / self.config.height.max(1) as f32).max(0.1);
+            let proj = Mat4::perspective_rh(85.0_f32.to_radians(), aspect, 0.05, 10.0);
+            let rot = Mat4::from_rotation_x((idle_time * 0.08).sin() * 0.08)
+                * Mat4::from_rotation_y(idle_time * 0.06);
+            Some(proj * rot)
+        } else {
+            None
+        };
+
+        if let Some(vp) = pano_vp {
+            self.queue.write_buffer(&self.pano_uniform_buf, 0, vp.as_bytes());
+        }
+
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ui_pass"),
@@ -1037,6 +1239,43 @@ impl TuffRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+
+            if let (Some(_), Some(pano_ids)) = (pano_vp, self.pano_texs) {
+                let faces: [([f32; 3], [f32; 3], [f32; 3], [f32; 3]); 6] = [
+                    // 0: +Z front, 1: +X right, 2: -Z back, 3: -X left, 4: +Y top, 5: -Y bottom
+                    ([-1.0, 1.0, -1.0], [1.0, 1.0, -1.0], [1.0, -1.0, -1.0], [-1.0, -1.0, -1.0]),
+                    ([1.0, 1.0, -1.0], [1.0, 1.0, 1.0], [1.0, -1.0, 1.0], [1.0, -1.0, -1.0]),
+                    ([1.0, 1.0, 1.0], [-1.0, 1.0, 1.0], [-1.0, -1.0, 1.0], [1.0, -1.0, 1.0]),
+                    ([-1.0, 1.0, 1.0], [-1.0, 1.0, -1.0], [-1.0, -1.0, -1.0], [-1.0, -1.0, 1.0]),
+                    ([-1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]),
+                    ([-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, -1.0, 1.0], [-1.0, -1.0, 1.0]),
+                ];
+                let mut pano_verts = Vec::with_capacity(36 * 5);
+                for (p0, p1, p2, p3) in faces {
+                    for (p, uv) in [(p0, [0.0, 0.0]), (p1, [1.0, 0.0]), (p2, [1.0, 1.0]), (p0, [0.0, 0.0]), (p2, [1.0, 1.0]), (p3, [0.0, 1.0])] {
+                        pano_verts.extend_from_slice(&p);
+                        pano_verts.extend_from_slice(&uv);
+                    }
+                }
+                let pbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("pano_vbuf"),
+                    contents: unsafe {
+                        std::slice::from_raw_parts(
+                            pano_verts.as_ptr().cast::<u8>(),
+                            pano_verts.len() * std::mem::size_of::<f32>(),
+                        )
+                    },
+                    usage: wgpu::BufferUsages::VERTEX,
+                });
+                pass.set_pipeline(&self.pano_pipeline);
+                pass.set_bind_group(0, &self.pano_uniform_bg, &[]);
+                pass.set_vertex_buffer(0, pbuf.slice(..));
+                for (i, tex_id) in pano_ids.iter().enumerate() {
+                    pass.set_bind_group(1, &self.textures[*tex_id].bind_group, &[]);
+                    let start = (i * 6) as u32;
+                    pass.draw(start..(start + 6), 0..1);
+                }
+            }
 
             if !self.ui_vertices.is_empty() {
                 let vbuf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
