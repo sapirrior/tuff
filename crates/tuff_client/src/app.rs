@@ -495,17 +495,17 @@ impl TuffApp {
             }
             ScreenState::Multiplayer => {
                 let s = ui_scale(wf, hf);
-                let list_w = (520.0 * s).min(wf - 32.0);
+                let list_w = (580.0 * s).min(wf - 32.0 * s);
                 let mp = multiplayer_layout(wf, hf);
                 self.editing_direct_addr = false;
-                let mut y = 84.0 * s;
+                let mut y = 82.0 * s;
                 for idx in 0..self.servers.len() {
-                    let row = Rect { x: mp.list_x, y, w: list_w, h: 52.0 * s };
+                    let row = Rect { x: mp.list_x, y, w: list_w, h: 60.0 * s };
                     if row.contains(mx, my) {
                         self.selected_server = Some(idx);
                         return;
                     }
-                    y += 60.0 * s;
+                    y += 68.0 * s;
                 }
                 if mp.addr_box.contains(mx, my) {
                     self.editing_direct_addr = true;
@@ -526,23 +526,25 @@ impl TuffApp {
                 }
             }
             ScreenState::ResourcePacks => {
-                let list_x = wf * 0.5 - 220.0;
-                let mut y = 84.0;
-                if (Rect { x: list_x, y, w: 440.0, h: 36.0 }).contains(mx, my) {
+                let s = ui_scale(wf, hf);
+                let list_w = (460.0 * s).min(wf - 32.0 * s);
+                let list_x = (wf - list_w) * 0.5;
+                let mut y = 86.0 * s;
+                if (Rect { x: list_x, y, w: list_w, h: 40.0 * s }).contains(mx, my) {
                     self.active_pack = None;
                     self.rebuild_atlas_for_active_pack();
                     return;
                 }
-                y += 44.0;
+                y += 48.0 * s;
                 for idx in 0..self.available_packs.len() {
-                    if (Rect { x: list_x, y, w: 440.0, h: 36.0 }).contains(mx, my) {
+                    if (Rect { x: list_x, y, w: list_w, h: 40.0 * s }).contains(mx, my) {
                         self.active_pack = Some(idx);
                         self.rebuild_atlas_for_active_pack();
                         return;
                     }
-                    y += 44.0;
+                    y += 48.0 * s;
                 }
-                if (Rect { x: wf * 0.5 - 100.0, y: hf - 72.0, w: 200.0, h: 28.0 }).contains(mx, my) {
+                if (Rect { x: wf * 0.5 - 100.0 * s, y: hf - 72.0 * s, w: 200.0 * s, h: 30.0 * s }).contains(mx, my) {
                     self.screen = ScreenState::Title;
                 }
             }
