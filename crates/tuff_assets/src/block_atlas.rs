@@ -14,6 +14,10 @@ pub struct BlockAtlas {
 
 impl BlockAtlas {
     pub fn build_from_jar(jar_path: &Path) -> Result<Self, String> {
+        Self::build_with_pack(jar_path, None)
+    }
+
+    pub fn build_with_pack(jar_path: &Path, pack_path: Option<&Path>) -> Result<Self, String> {
         let file = File::open(jar_path).map_err(|e| format!("Failed to open jar: {e}"))?;
         let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid jar zip: {e}"))?;
 
@@ -82,6 +86,10 @@ impl BlockAtlas {
                 .to_string();
             tiles.insert(short, slot_uv(next_slot, GRID));
             next_slot += 1;
+        }
+
+        if let Some(pack) = pack_path {
+            overlay_pack_textures(pack, &mut rgba, atlas_w, TILE, GRID, &mut tiles, &mut next_slot);
         }
 
         Ok(Self {
@@ -219,6 +227,84 @@ fn wool_name(meta: u16) -> &'static str {
         13 => "green",
         14 => "red",
         _ => "black",
+    }
+}
+
+fn overlay_pack_textures(
+    pack: &Path,
+    rgba: &mut [u8],
+    atlas_w: u32,
+    tile: u32,
+    grid: u32,
+    tiles: &mut HashMap<String, [f32; 4]>,
+    next_slot: &mut u32,
+) {
+    let prefix = "assets/minecraft/textures/blocks/";
+    if pack.is_dir() {
+        let dir = pack.join(prefix);
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.extension().and_then(|s| s.to_str()) == Some("png")
+                    && let Ok(bytes) = std::fs::read(&p)
+                    && let Ok(tex) = RgbaTexture::from_png_bytes(&bytes)
+                    && let Some(stem) = p.file_stem().and_then(|s| s.to_str())
+                {
+                    blit_tile(stem, &tex, rgba, atlas_w, tile, grid, tiles, next_slot);
+                }
+            }
+        }
+    } else if pack.is_file()
+        && let Ok(file) = File::open(pack)
+        && let Ok(mut zip) = ZipArchive::new(file)
+    {
+        for i in 0..zip.len() {
+            let Ok(mut entry) = zip.by_index(i) else { continue };
+            let Ok(name) = entry.name().map(|n| n.into_owned()) else { continue };
+            if name.starts_with(prefix) && name.ends_with(".png") {
+                let mut bytes = Vec::new();
+                if entry.read_to_end(&mut bytes).is_ok()
+                    && let Ok(tex) = RgbaTexture::from_png_bytes(&bytes)
+                {
+                    let stem = name.trim_start_matches(prefix).trim_end_matches(".png");
+                    blit_tile(stem, &tex, rgba, atlas_w, tile, grid, tiles, next_slot);
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn blit_tile(
+    name: &str,
+    tex: &RgbaTexture,
+    rgba: &mut [u8],
+    atlas_w: u32,
+    tile: u32,
+    grid: u32,
+    tiles: &mut HashMap<String, [f32; 4]>,
+    next_slot: &mut u32,
+) {
+    let slot = if let Some(uv) = tiles.get(name) {
+        let gx = (uv[0] * grid as f32).floor() as u32;
+        let gy = (uv[1] * grid as f32).floor() as u32;
+        gy * grid + gx
+    } else if *next_slot < grid * grid {
+        let s = *next_slot;
+        *next_slot += 1;
+        tiles.insert(name.to_string(), slot_uv(s, grid));
+        s
+    } else {
+        return;
+    };
+    let ox = (slot % grid) * tile;
+    let oy = (slot / grid) * tile;
+    for py in 0..tile.min(tex.height) {
+        for px in 0..tile.min(tex.width) {
+            let src = ((py * tex.width + px) * 4) as usize;
+            let dst = (((oy + py) * atlas_w + (ox + px)) * 4) as usize;
+            rgba[dst..dst + 4].copy_from_slice(&tex.rgba[src..src + 4]);
+        }
     }
 }
 
