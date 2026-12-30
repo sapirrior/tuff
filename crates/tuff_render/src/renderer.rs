@@ -804,6 +804,80 @@ impl TuffRenderer {
         self.push_quad(self.white_tex, x, y, w, h, [0.0, 0.0, 1.0, 1.0], color);
     }
 
+    pub fn draw_gradient_rect(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        top_color: [f32; 4],
+        bottom_color: [f32; 4],
+    ) {
+        let start = self.ui_vertices.len() as u32;
+        self.ui_vertices.extend_from_slice(&[
+            UiVertex { pos: [x, y], uv: [0.0, 0.0], color: top_color },
+            UiVertex { pos: [x + w, y], uv: [1.0, 0.0], color: top_color },
+            UiVertex { pos: [x + w, y + h], uv: [1.0, 1.0], color: bottom_color },
+            UiVertex { pos: [x, y], uv: [0.0, 0.0], color: top_color },
+            UiVertex { pos: [x + w, y + h], uv: [1.0, 1.0], color: bottom_color },
+            UiVertex { pos: [x, y + h], uv: [0.0, 1.0], color: bottom_color },
+        ]);
+        if let Some(last) = self.ui_batches.last_mut()
+            && last.tex_id == self.white_tex
+        {
+            last.count += 6;
+        } else {
+            self.ui_batches.push(UiBatch {
+                tex_id: self.white_tex,
+                start,
+                count: 6,
+            });
+        }
+    }
+
+    /// Draws the player's 2D front-facing 1.8.9 skin (and cape if present) centered in `(x, y, w, h)`.
+    pub fn draw_2d_skin(&mut self, x: f32, y: f32, w: f32, h: f32, is_slim: bool) {
+        let px = (w / 20.0).min(h / 34.0);
+        let cx = x + w * 0.5;
+        let top = y + (h - 32.0 * px) * 0.5;
+
+        if let Some(cape_id) = self.cape_tex {
+            // Subtle cape peek behind shoulders/legs (64x32 UV: front 1..11, 1..17)
+            self.push_quad(
+                cape_id,
+                cx - 5.5 * px,
+                top + 8.5 * px,
+                11.0 * px,
+                17.0 * px,
+                [1.0 / 64.0, 1.0 / 32.0, 11.0 / 64.0, 17.0 / 32.0],
+                [0.85, 0.85, 0.85, 1.0],
+            );
+        }
+
+        let Some(skin_id) = self.skin_tex else {
+            return;
+        };
+        let arm_w = if is_slim { 3.0 } else { 4.0 };
+        let arm_u_r = if is_slim { 44.0 } else { 44.0 };
+        let arm_u_l = if is_slim { 36.0 } else { 36.0 };
+
+        // Head (8x8 at UV 8..16, 8..16) + Hat (40..48, 8..16)
+        self.push_quad(skin_id, cx - 4.0 * px, top, 8.0 * px, 8.0 * px, [8.0 / 64.0, 8.0 / 64.0, 16.0 / 64.0, 16.0 / 64.0], [1.0; 4]);
+        self.push_quad(skin_id, cx - 4.3 * px, top - 0.3 * px, 8.6 * px, 8.6 * px, [40.0 / 64.0, 8.0 / 64.0, 48.0 / 64.0, 16.0 / 64.0], [1.0; 4]);
+
+        // Torso (8x12 at UV 20..28, 20..32) + Jacket (20..28, 36..48)
+        self.push_quad(skin_id, cx - 4.0 * px, top + 8.0 * px, 8.0 * px, 12.0 * px, [20.0 / 64.0, 20.0 / 64.0, 28.0 / 64.0, 32.0 / 64.0], [1.0; 4]);
+        self.push_quad(skin_id, cx - 4.15 * px, top + 7.9 * px, 8.3 * px, 12.2 * px, [20.0 / 64.0, 36.0 / 64.0, 28.0 / 64.0, 48.0 / 64.0], [1.0; 4]);
+
+        // Right arm (viewer's left) & Left arm (viewer's right)
+        self.push_quad(skin_id, cx - (4.0 + arm_w) * px, top + 8.0 * px, arm_w * px, 12.0 * px, [arm_u_r / 64.0, 20.0 / 64.0, (arm_u_r + arm_w) / 64.0, 32.0 / 64.0], [1.0; 4]);
+        self.push_quad(skin_id, cx + 4.0 * px, top + 8.0 * px, arm_w * px, 12.0 * px, [arm_u_l / 64.0, 52.0 / 64.0, (arm_u_l + arm_w) / 64.0, 64.0 / 64.0], [1.0; 4]);
+
+        // Right leg & Left leg
+        self.push_quad(skin_id, cx - 4.0 * px, top + 20.0 * px, 4.0 * px, 12.0 * px, [4.0 / 64.0, 20.0 / 64.0, 8.0 / 64.0, 32.0 / 64.0], [1.0; 4]);
+        self.push_quad(skin_id, cx, top + 20.0 * px, 4.0 * px, 12.0 * px, [20.0 / 64.0, 52.0 / 64.0, 24.0 / 64.0, 64.0 / 64.0], [1.0; 4]);
+    }
+
     pub fn draw_minecraft_logo(&mut self, cx: f32, top_y: f32, scale: f32) {
         let Some(logo_tex) = self.logo_tex else {
             return;
