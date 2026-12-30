@@ -1,6 +1,7 @@
 mod app;
 mod audio;
 mod game_loop;
+mod options;
 mod screens;
 
 use app::TuffApp;

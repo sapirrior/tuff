@@ -1,42 +1,36 @@
+use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player};
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 
-#[cfg(feature = "audio")]
 pub struct SoundEngine {
-    stream: Option<rodio::OutputStream>,
+    sink: Option<MixerDeviceSink>,
 }
 
-#[cfg(feature = "audio")]
 impl SoundEngine {
     pub fn new() -> Self {
-        let stream = rodio::OutputStreamBuilder::open_default_stream().ok();
-        Self { stream }
+        let sink = DeviceSinkBuilder::from_default_device()
+            .and_then(|b| b.open_stream())
+            .ok();
+        Self { sink }
     }
 
     pub fn play_ogg(&self, path: &Path, volume: f32) {
-        let Some(stream) = &self.stream else {
+        let Some(sink) = &self.sink else {
             return;
         };
-        let Ok(file) = std::fs::File::open(path) else {
+        if volume <= 0.001 {
+            return;
+        }
+        let Ok(file) = File::open(path) else {
             return;
         };
-        let Ok(source) = rodio::Decoder::new_vorbis(std::io::BufReader::new(file)) else {
+        let Ok(source) = Decoder::new_vorbis(BufReader::new(file)) else {
             return;
         };
-        let sink = rodio::Sink::connect_new(stream.mixer());
-        sink.set_volume(volume.clamp(0.0, 1.5));
-        sink.append(source);
-        sink.detach();
+        let player = Player::connect_new(sink.mixer());
+        player.set_volume(volume.clamp(0.0, 1.5));
+        player.append(source);
+        player.detach();
     }
-}
-
-#[cfg(not(feature = "audio"))]
-pub struct SoundEngine;
-
-#[cfg(not(feature = "audio"))]
-impl SoundEngine {
-    pub fn new() -> Self {
-        Self
-    }
-
-    pub fn play_ogg(&self, _path: &Path, _volume: f32) {}
 }

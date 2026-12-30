@@ -93,11 +93,75 @@ pub fn render_screen(app: &mut TuffApp) {
         ScreenState::Title => render_title(app, wf, hf, mx, my, idle_time),
         ScreenState::Multiplayer => render_multiplayer(app, wf, hf, mx, my, idle_time),
         ScreenState::ResourcePacks => render_resource_packs(app, wf, hf, mx, my, idle_time),
+        ScreenState::Options => render_options(app, wf, hf, mx, my, idle_time),
         ScreenState::InGame => render_in_game(app, wf, hf),
-        ScreenState::SubPlaceholder(title) => {
-            render_sub_placeholder(renderer, title, wf, hf, mx, my, idle_time);
-        }
     }
+}
+
+pub struct OptionsLayout {
+    pub vol_down: Rect,
+    pub vol_up: Rect,
+    pub fov_down: Rect,
+    pub fov_up: Rect,
+    pub sens_down: Rect,
+    pub sens_up: Rect,
+    pub rd_down: Rect,
+    pub rd_up: Rect,
+    pub vsync_btn: Rect,
+    pub done_btn: Rect,
+}
+
+pub fn options_layout(wf: f32, hf: f32) -> OptionsLayout {
+    let cx = wf * 0.5;
+    let row_x = cx - 180.0;
+    let y0 = 92.0;
+    let step = 42.0;
+    OptionsLayout {
+        vol_down: Rect { x: row_x + 250.0, y: y0, w: 40.0, h: 28.0 },
+        vol_up: Rect { x: row_x + 300.0, y: y0, w: 40.0, h: 28.0 },
+        fov_down: Rect { x: row_x + 250.0, y: y0 + step, w: 40.0, h: 28.0 },
+        fov_up: Rect { x: row_x + 300.0, y: y0 + step, w: 40.0, h: 28.0 },
+        sens_down: Rect { x: row_x + 250.0, y: y0 + step * 2.0, w: 40.0, h: 28.0 },
+        sens_up: Rect { x: row_x + 300.0, y: y0 + step * 2.0, w: 40.0, h: 28.0 },
+        rd_down: Rect { x: row_x + 250.0, y: y0 + step * 3.0, w: 40.0, h: 28.0 },
+        rd_up: Rect { x: row_x + 300.0, y: y0 + step * 3.0, w: 40.0, h: 28.0 },
+        vsync_btn: Rect { x: row_x, y: y0 + step * 4.0, w: 340.0, h: 28.0 },
+        done_btn: Rect { x: cx - 100.0, y: hf - 72.0, w: 200.0, h: 28.0 },
+    }
+}
+
+fn render_options(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idle_time: f32) {
+    let renderer = app.renderer.as_mut().unwrap();
+    let ol = options_layout(wf, hf);
+    renderer.draw_rect(0.0, 0.0, wf, hf, [0.09, 0.11, 0.15, 1.0]);
+    let title = "Options";
+    let tw = renderer.measure_text(title, 2.0);
+    renderer.draw_text(title, (wf - tw) * 0.5, 28.0, 2.0, [1.0; 4]);
+
+    let row_x = wf * 0.5 - 180.0;
+    let labels = [
+        (format!("Master Volume: {}%", (app.options.master_volume * 100.0).round() as i32), ol.vol_down.y),
+        (format!("FOV: {:.0}", app.options.fov_deg), ol.fov_down.y),
+        (format!("Sensitivity: {:.2}", app.options.mouse_sensitivity), ol.sens_down.y),
+        (format!("Render Distance: {} chunks", app.options.render_distance), ol.rd_down.y),
+    ];
+    for (text, y) in labels {
+        renderer.draw_text(&text, row_x, y + 8.0, 1.3, [1.0; 4]);
+    }
+    for (down, up) in [
+        (&ol.vol_down, &ol.vol_up),
+        (&ol.fov_down, &ol.fov_up),
+        (&ol.sens_down, &ol.sens_up),
+        (&ol.rd_down, &ol.rd_up),
+    ] {
+        renderer.draw_vanilla_button(down.x, down.y, down.w, down.h, "-", down.contains(mx, my), false);
+        renderer.draw_vanilla_button(up.x, up.y, up.w, up.h, "+", up.contains(mx, my), false);
+    }
+
+    let vsync_txt = if app.options.vsync { "VSync: ON" } else { "VSync: OFF" };
+    renderer.draw_vanilla_button(ol.vsync_btn.x, ol.vsync_btn.y, ol.vsync_btn.w, ol.vsync_btn.h, vsync_txt, ol.vsync_btn.contains(mx, my), false);
+    renderer.draw_vanilla_button(ol.done_btn.x, ol.done_btn.y, ol.done_btn.w, ol.done_btn.h, "Done", ol.done_btn.contains(mx, my), false);
+    let _ = renderer.render_frame([0.09, 0.11, 0.15, 1.0], None, false, 0.0, 0.0, 0.0, idle_time);
 }
 
 fn render_downloading(renderer: &mut TuffRenderer, wf: f32, hf: f32, ratio: f32, idle_time: f32) {
@@ -379,23 +443,8 @@ fn render_in_game(app: &mut TuffApp, wf: f32, hf: f32) {
         Vec3::new(cam_x as f32, cam_y as f32, cam_z as f32),
         app.physics.yaw,
         app.physics.pitch,
+        app.options.fov_deg,
+        app.options.render_distance,
         &remote_draws,
     );
-}
-
-fn render_sub_placeholder(
-    renderer: &mut TuffRenderer,
-    title: &str,
-    wf: f32,
-    hf: f32,
-    mx: f32,
-    my: f32,
-    idle_time: f32,
-) {
-    renderer.draw_rect(0.0, 0.0, wf, hf, [0.10, 0.12, 0.16, 1.0]);
-    let tw = renderer.measure_text(title, 2.0);
-    renderer.draw_text(title, (wf - tw) * 0.5, hf * 0.25, 2.0, [1.0; 4]);
-    let back = Rect { x: wf * 0.5 - 100.0, y: hf * 0.72, w: 200.0, h: 28.0 };
-    renderer.draw_vanilla_button(back.x, back.y, back.w, back.h, "Back", back.contains(mx, my), false);
-    let _ = renderer.render_frame([0.10, 0.12, 0.16, 1.0], None, false, 0.0, 0.0, 0.0, idle_time);
 }

@@ -5,13 +5,11 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
-[features]
-default = []
-audio = ["dep:rodio"]
-
 [dependencies]
 winit.workspace = true
-rodio = { version = "0.23", default-features = false, features = ["playback", "vorbis"], optional = true }
+rodio = { version = "0.23", default-features = false, features = ["playback", "vorbis"] }
+serde.workspace = true
+serde_json.workspace = true
 tuff_auth = { path = "../tuff_auth" }
 tuff_assets = { path = "../tuff_assets" }
 tuff_math = { path = "../tuff_math" }

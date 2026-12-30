@@ -27,7 +27,8 @@ use winit::window::{CursorGrabMode, Window, WindowId};
 
 use crate::audio::SoundEngine;
 use crate::game_loop::{handle_left_click_in_game, handle_right_click_in_game, tick_in_game};
-use crate::screens::{Rect, multiplayer_layout, render_screen, title_layout};
+use crate::options::{GameOptions, load_options, save_options};
+use crate::screens::{Rect, multiplayer_layout, options_layout, render_screen, title_layout};
 
 pub enum BgEvent {
     DownloadProgress(DownloadProgress),
@@ -45,8 +46,8 @@ pub enum ScreenState {
     Title,
     Multiplayer,
     ResourcePacks,
+    Options,
     InGame,
-    SubPlaceholder(&'static str),
 }
 
 pub struct TuffApp {
@@ -59,6 +60,7 @@ pub struct TuffApp {
     pub block_atlas: Option<BlockAtlas>,
     pub sound_library: Option<SoundLibrary>,
     pub sound_engine: SoundEngine,
+    pub options: GameOptions,
 
     rx: mpsc::Receiver<BgEvent>,
     tx: mpsc::Sender<BgEvent>,
@@ -109,6 +111,7 @@ impl TuffApp {
         let needs_download = !assets_ready(&paths);
         let servers = load_servers(&paths.root.join("servers.json"));
         let available_packs = list_resource_packs(&paths.resourcepacks_dir);
+        let options = load_options(&paths.options_file);
 
         let app = Self {
             paths,
@@ -124,6 +127,7 @@ impl TuffApp {
             block_atlas: None,
             sound_library: None,
             sound_engine: SoundEngine::new(),
+            options,
             rx,
             tx,
             download_stage: "Checking 1.8.9 assets...".to_string(),
@@ -484,7 +488,7 @@ impl TuffApp {
                     self.available_packs = list_resource_packs(&self.paths.resourcepacks_dir);
                     self.screen = ScreenState::ResourcePacks;
                 } else if layout.options.contains(mx, my) {
-                    self.screen = ScreenState::SubPlaceholder("Options");
+                    self.screen = ScreenState::Options;
                 } else if layout.quit.contains(mx, my) {
                     event_loop.exit();
                 }
@@ -540,9 +544,39 @@ impl TuffApp {
                     self.screen = ScreenState::Title;
                 }
             }
-            ScreenState::SubPlaceholder(_) => {
-                let back = Rect { x: wf * 0.5 - 100.0, y: hf * 0.72, w: 200.0, h: 28.0 };
-                if back.contains(mx, my) {
+            ScreenState::Options => {
+                let ol = options_layout(wf, hf);
+                if ol.vol_down.contains(mx, my) {
+                    self.options.master_volume = (self.options.master_volume - 0.1).max(0.0);
+                    save_options(&self.paths.options_file, &self.options);
+                } else if ol.vol_up.contains(mx, my) {
+                    self.options.master_volume = (self.options.master_volume + 0.1).min(1.0);
+                    save_options(&self.paths.options_file, &self.options);
+                } else if ol.fov_down.contains(mx, my) {
+                    self.options.fov_deg = (self.options.fov_deg - 5.0).max(60.0);
+                    save_options(&self.paths.options_file, &self.options);
+                } else if ol.fov_up.contains(mx, my) {
+                    self.options.fov_deg = (self.options.fov_deg + 5.0).min(110.0);
+                    save_options(&self.paths.options_file, &self.options);
+                } else if ol.sens_down.contains(mx, my) {
+                    self.options.mouse_sensitivity = (self.options.mouse_sensitivity - 0.02).max(0.05);
+                    save_options(&self.paths.options_file, &self.options);
+                } else if ol.sens_up.contains(mx, my) {
+                    self.options.mouse_sensitivity = (self.options.mouse_sensitivity + 0.02).min(0.50);
+                    save_options(&self.paths.options_file, &self.options);
+                } else if ol.rd_down.contains(mx, my) {
+                    self.options.render_distance = (self.options.render_distance - 2).max(4);
+                    save_options(&self.paths.options_file, &self.options);
+                } else if ol.rd_up.contains(mx, my) {
+                    self.options.render_distance = (self.options.render_distance + 2).min(16);
+                    save_options(&self.paths.options_file, &self.options);
+                } else if ol.vsync_btn.contains(mx, my) {
+                    self.options.vsync = !self.options.vsync;
+                    if let Some(r) = &mut self.renderer {
+                        r.set_vsync(self.options.vsync);
+                    }
+                    save_options(&self.paths.options_file, &self.options);
+                } else if ol.done_btn.contains(mx, my) {
                     self.screen = ScreenState::Title;
                 }
             }
@@ -574,6 +608,7 @@ impl ApplicationHandler for TuffApp {
                 .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
             let window = Arc::new(event_loop.create_window(attrs).expect("Failed to create window"));
             let mut renderer = TuffRenderer::new(Arc::clone(&window)).expect("Failed to initialize wgpu");
+            renderer.set_vsync(self.options.vsync);
             if self.screen == ScreenState::Title {
                 if let Ok(assets) = CoreAssets::load_from_jar(&self.paths.client_jar) {
                     renderer.load_core_assets(&assets);
@@ -603,8 +638,9 @@ impl ApplicationHandler for TuffApp {
             && !self.chat_open
             && let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
         {
-            self.physics.yaw += dx as f32 * 0.15;
-            self.physics.pitch = (self.physics.pitch + dy as f32 * 0.15).clamp(-90.0, 90.0);
+            let sens = self.options.mouse_sensitivity;
+            self.physics.yaw += dx as f32 * sens;
+            self.physics.pitch = (self.physics.pitch + dy as f32 * sens).clamp(-90.0, 90.0);
         }
     }
 

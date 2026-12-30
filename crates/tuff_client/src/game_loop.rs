@@ -234,7 +234,8 @@ pub fn tick_in_game(app: &mut TuffApp) {
                 if let Some(lib) = &app.sound_library
                     && let Some(path) = lib.resolve(&name)
                 {
-                    app.sound_engine.play_ogg(path, volume);
+                    app.sound_engine
+                        .play_ogg(path, volume * app.options.master_volume);
                 }
             }
             ClientboundPacket::SetSlot { window_id, slot, item } => {
