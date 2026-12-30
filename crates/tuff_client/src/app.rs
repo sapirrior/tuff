@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-use tuff_assets::{BlockAtlas, CoreAssets, RgbaTexture};
+use tuff_assets::{BlockAtlas, CoreAssets, ResourcePackEntry, RgbaTexture, SoundLibrary, list_resource_packs};
 use tuff_auth::AuthError;
 use tuff_auth::assets_downloader::{DownloadProgress, assets_ready, ensure_1_8_9_assets};
 use tuff_auth::microsoft::{
@@ -14,8 +14,10 @@ use tuff_math::physics::PlayerPhysics;
 use tuff_protocol::connection::{
     MinecraftConnection, ServerPingInfo, login_to_server, ping_server,
 };
+use tuff_protocol::packets::{encode_chat_message, encode_held_item_change};
 use tuff_render::TuffRenderer;
 use tuff_world::chunk::World;
+use tuff_world::player_state::ClientState;
 use tuff_world::server_list::{ServerEntry, load_servers, parse_host_port, save_servers};
 use winit::application::ApplicationHandler;
 use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
@@ -23,7 +25,8 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-use crate::game_loop::tick_in_game;
+use crate::audio::SoundEngine;
+use crate::game_loop::{handle_left_click_in_game, handle_right_click_in_game, tick_in_game};
 use crate::screens::{Rect, multiplayer_layout, render_screen, title_layout};
 
 pub enum BgEvent {
@@ -41,6 +44,7 @@ pub enum ScreenState {
     Downloading,
     Title,
     Multiplayer,
+    ResourcePacks,
     InGame,
     SubPlaceholder(&'static str),
 }
@@ -53,6 +57,8 @@ pub struct TuffApp {
     pub account: AccountSession,
     pub core_assets: Option<CoreAssets>,
     pub block_atlas: Option<BlockAtlas>,
+    pub sound_library: Option<SoundLibrary>,
+    pub sound_engine: SoundEngine,
 
     rx: mpsc::Receiver<BgEvent>,
     tx: mpsc::Sender<BgEvent>,
@@ -73,6 +79,9 @@ pub struct TuffApp {
     pub device_prompt: Option<DeviceCodePrompt>,
     pub auth_in_progress: bool,
 
+    pub available_packs: Vec<ResourcePackEntry>,
+    pub active_pack: Option<usize>,
+
     pub servers: Vec<ServerEntry>,
     pub server_pings: HashMap<usize, Result<ServerPingInfo, String>>,
     pub selected_server: Option<usize>,
@@ -82,11 +91,14 @@ pub struct TuffApp {
 
     pub conn: Option<MinecraftConnection>,
     pub world: World,
+    pub client_state: ClientState,
     pub physics: PlayerPhysics,
     pub last_tick_time: Instant,
     pub tick_accum: Duration,
     pub pressed_keys: HashSet<KeyCode>,
     pub has_spawned: bool,
+    pub chat_open: bool,
+    pub chat_buffer: String,
 }
 
 impl TuffApp {
@@ -96,6 +108,7 @@ impl TuffApp {
         let name_buffer = account.username().to_string();
         let needs_download = !assets_ready(&paths);
         let servers = load_servers(&paths.root.join("servers.json"));
+        let available_packs = list_resource_packs(&paths.resourcepacks_dir);
 
         let app = Self {
             paths,
@@ -109,6 +122,8 @@ impl TuffApp {
             account,
             core_assets: None,
             block_atlas: None,
+            sound_library: None,
+            sound_engine: SoundEngine::new(),
             rx,
             tx,
             download_stage: "Checking 1.8.9 assets...".to_string(),
@@ -124,6 +139,8 @@ impl TuffApp {
             auth_status: None,
             device_prompt: None,
             auth_in_progress: false,
+            available_packs,
+            active_pack: None,
             servers,
             server_pings: HashMap::new(),
             selected_server: Some(0),
@@ -132,11 +149,14 @@ impl TuffApp {
             mp_status: None,
             conn: None,
             world: World::new(),
+            client_state: ClientState::default(),
             physics: PlayerPhysics::default(),
             last_tick_time: Instant::now(),
             tick_accum: Duration::ZERO,
             pressed_keys: HashSet::new(),
             has_spawned: false,
+            chat_open: false,
+            chat_buffer: String::new(),
         };
 
         if needs_download {
@@ -295,14 +315,29 @@ impl TuffApp {
     pub fn disconnect_to_multiplayer(&mut self, msg: Option<String>) {
         self.conn = None;
         self.world.clear();
+        self.client_state.reset();
         if let Some(r) = &mut self.renderer {
             r.clear_world_meshes();
         }
         self.has_spawned = false;
+        self.chat_open = false;
         self.pressed_keys.clear();
         self.set_cursor_locked(false);
         self.mp_status = msg;
         self.screen = ScreenState::Multiplayer;
+    }
+
+    fn rebuild_atlas_for_active_pack(&mut self) {
+        let pack_path = self
+            .active_pack
+            .and_then(|idx| self.available_packs.get(idx))
+            .map(|e| e.path.as_path());
+        if let Ok(atlas) = BlockAtlas::build_with_pack(&self.paths.client_jar, pack_path) {
+            if let Some(renderer) = &mut self.renderer {
+                renderer.load_block_atlas(&atlas);
+            }
+            self.block_atlas = Some(atlas);
+        }
     }
 
     fn load_jar_assets_if_needed(&mut self) {
@@ -315,12 +350,11 @@ impl TuffApp {
                     renderer.load_core_assets(&assets);
                 }
                 self.core_assets = Some(assets);
-                if let Ok(atlas) = BlockAtlas::build_from_jar(&self.paths.client_jar) {
-                    if let Some(renderer) = &mut self.renderer {
-                        renderer.load_block_atlas(&atlas);
-                    }
-                    self.block_atlas = Some(atlas);
-                }
+                self.rebuild_atlas_for_active_pack();
+                self.sound_library = Some(SoundLibrary::load(
+                    &self.paths.asset_index_file,
+                    &self.paths.assets_objects_dir,
+                ));
                 self.screen = ScreenState::Title;
             }
             Err(e) => self.download_error = Some(e),
@@ -373,11 +407,13 @@ impl TuffApp {
                 }
                 BgEvent::ServerConnected(Ok(conn)) => {
                     self.world.clear();
+                    self.client_state.reset();
                     if let Some(r) = &mut self.renderer {
                         r.clear_world_meshes();
                     }
                     self.physics = PlayerPhysics::default();
                     self.has_spawned = false;
+                    self.chat_open = false;
                     self.conn = Some(conn);
                     self.mp_status = None;
                     self.last_tick_time = Instant::now();
@@ -445,9 +481,10 @@ impl TuffApp {
                     self.screen = ScreenState::Multiplayer;
                     self.ping_all_servers();
                 } else if layout.resource_packs.contains(mx, my) {
-                    self.screen = ScreenState::SubPlaceholder("Resource Packs (Milestone 3)");
+                    self.available_packs = list_resource_packs(&self.paths.resourcepacks_dir);
+                    self.screen = ScreenState::ResourcePacks;
                 } else if layout.options.contains(mx, my) {
-                    self.screen = ScreenState::SubPlaceholder("Options (Milestone 3)");
+                    self.screen = ScreenState::SubPlaceholder("Options");
                 } else if layout.quit.contains(mx, my) {
                     event_loop.exit();
                 }
@@ -482,13 +519,35 @@ impl TuffApp {
                     self.screen = ScreenState::Title;
                 }
             }
+            ScreenState::ResourcePacks => {
+                let list_x = wf * 0.5 - 220.0;
+                let mut y = 84.0;
+                if (Rect { x: list_x, y, w: 440.0, h: 36.0 }).contains(mx, my) {
+                    self.active_pack = None;
+                    self.rebuild_atlas_for_active_pack();
+                    return;
+                }
+                y += 44.0;
+                for idx in 0..self.available_packs.len() {
+                    if (Rect { x: list_x, y, w: 440.0, h: 36.0 }).contains(mx, my) {
+                        self.active_pack = Some(idx);
+                        self.rebuild_atlas_for_active_pack();
+                        return;
+                    }
+                    y += 44.0;
+                }
+                if (Rect { x: wf * 0.5 - 100.0, y: hf - 72.0, w: 200.0, h: 28.0 }).contains(mx, my) {
+                    self.screen = ScreenState::Title;
+                }
+            }
             ScreenState::SubPlaceholder(_) => {
                 let back = Rect { x: wf * 0.5 - 100.0, y: hf * 0.72, w: 200.0, h: 28.0 };
                 if back.contains(mx, my) {
                     self.screen = ScreenState::Title;
                 }
             }
-            ScreenState::Downloading | ScreenState::InGame => {}
+            ScreenState::Downloading => {}
+            ScreenState::InGame => handle_left_click_in_game(self),
         }
     }
 }
@@ -524,6 +583,10 @@ impl ApplicationHandler for TuffApp {
                     renderer.load_block_atlas(&atlas);
                     self.block_atlas = Some(atlas);
                 }
+                self.sound_library = Some(SoundLibrary::load(
+                    &self.paths.asset_index_file,
+                    &self.paths.assets_objects_dir,
+                ));
             }
             self.window = Some(window);
             self.renderer = Some(renderer);
@@ -537,6 +600,7 @@ impl ApplicationHandler for TuffApp {
         event: DeviceEvent,
     ) {
         if self.screen == ScreenState::InGame
+            && !self.chat_open
             && let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
         {
             self.physics.yaw += dx as f32 * 0.15;
@@ -563,13 +627,19 @@ impl ApplicationHandler for TuffApp {
                 }
                 self.cursor_pos = [px, py];
             }
-            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
-                if state == ElementState::Released {
-                    self.dragging_skin = false;
-                } else {
-                    self.handle_left_click(event_loop);
+            WindowEvent::MouseInput { state, button, .. } => match button {
+                MouseButton::Left => {
+                    if state == ElementState::Released {
+                        self.dragging_skin = false;
+                    } else {
+                        self.handle_left_click(event_loop);
+                    }
                 }
-            }
+                MouseButton::Right if state == ElementState::Pressed && self.screen == ScreenState::InGame => {
+                    handle_right_click_in_game(self);
+                }
+                _ => {}
+            },
             WindowEvent::KeyboardInput { event, .. } => {
                 if self.editing_name && event.state == ElementState::Pressed {
                     match event.logical_key {
@@ -614,17 +684,83 @@ impl ApplicationHandler for TuffApp {
                     }
                     return;
                 }
-                if self.screen == ScreenState::InGame
-                    && let PhysicalKey::Code(code) = event.physical_key
-                {
-                    if event.state == ElementState::Pressed {
-                        if code == KeyCode::Escape {
-                            self.disconnect_to_multiplayer(None);
-                        } else {
-                            self.pressed_keys.insert(code);
+                if self.screen == ScreenState::InGame {
+                    if self.chat_open && event.state == ElementState::Pressed {
+                        match event.logical_key {
+                            Key::Named(NamedKey::Enter) => {
+                                let msg = self.chat_buffer.trim().to_string();
+                                self.chat_buffer.clear();
+                                self.chat_open = false;
+                                if !msg.is_empty()
+                                    && let Some(conn) = &mut self.conn
+                                {
+                                    let (cid, cp) = encode_chat_message(&msg);
+                                    let _ = conn.send_packet(cid, &cp);
+                                }
+                            }
+                            Key::Named(NamedKey::Escape) => {
+                                self.chat_open = false;
+                                self.chat_buffer.clear();
+                            }
+                            Key::Named(NamedKey::Backspace) => {
+                                self.chat_buffer.pop();
+                            }
+                            Key::Character(txt) => {
+                                for ch in txt.chars() {
+                                    if !ch.is_control() && self.chat_buffer.len() < 100 {
+                                        self.chat_buffer.push(ch);
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
-                    } else {
-                        self.pressed_keys.remove(&code);
+                        return;
+                    }
+                    if let PhysicalKey::Code(code) = event.physical_key {
+                        if event.state == ElementState::Pressed {
+                            match code {
+                                KeyCode::Escape => self.disconnect_to_multiplayer(None),
+                                KeyCode::KeyT => {
+                                    self.chat_open = true;
+                                    self.chat_buffer.clear();
+                                }
+                                KeyCode::Slash => {
+                                    self.chat_open = true;
+                                    self.chat_buffer = "/".to_string();
+                                }
+                                KeyCode::Digit1
+                                | KeyCode::Digit2
+                                | KeyCode::Digit3
+                                | KeyCode::Digit4
+                                | KeyCode::Digit5
+                                | KeyCode::Digit6
+                                | KeyCode::Digit7
+                                | KeyCode::Digit8
+                                | KeyCode::Digit9 => {
+                                    let slot = match code {
+                                        KeyCode::Digit1 => 0,
+                                        KeyCode::Digit2 => 1,
+                                        KeyCode::Digit3 => 2,
+                                        KeyCode::Digit4 => 3,
+                                        KeyCode::Digit5 => 4,
+                                        KeyCode::Digit6 => 5,
+                                        KeyCode::Digit7 => 6,
+                                        KeyCode::Digit8 => 7,
+                                        _ => 8,
+                                    };
+                                    self.client_state.held_slot = slot;
+                                    if let Some(conn) = &mut self.conn {
+                                        let (hid, hp) = encode_held_item_change(slot as i16);
+                                        let _ = conn.send_packet(hid, &hp);
+                                    }
+                                }
+                                _ => {
+                                    self.pressed_keys.insert(code);
+                                }
+                            }
+                        } else {
+                            self.pressed_keys.remove(&code);
+                        }
                     }
                 }
             }

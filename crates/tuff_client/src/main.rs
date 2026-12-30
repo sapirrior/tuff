@@ -1,4 +1,5 @@
 mod app;
+mod audio;
 mod game_loop;
 mod screens;
 

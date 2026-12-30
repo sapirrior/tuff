@@ -1,6 +1,8 @@
 use tuff_auth::microsoft::AccountSession;
 use tuff_math::Vec3;
-use tuff_render::TuffRenderer;
+use tuff_render::{RemotePlayerDraw, TuffRenderer};
+use tuff_world::player_state::strip_mc_codes;
+use winit::keyboard::KeyCode;
 
 use crate::app::{ScreenState, TuffApp};
 
@@ -90,6 +92,7 @@ pub fn render_screen(app: &mut TuffApp) {
         ScreenState::Downloading => render_downloading(renderer, wf, hf, app.download_ratio, idle_time),
         ScreenState::Title => render_title(app, wf, hf, mx, my, idle_time),
         ScreenState::Multiplayer => render_multiplayer(app, wf, hf, mx, my, idle_time),
+        ScreenState::ResourcePacks => render_resource_packs(app, wf, hf, mx, my, idle_time),
         ScreenState::InGame => render_in_game(app, wf, hf),
         ScreenState::SubPlaceholder(title) => {
             render_sub_placeholder(renderer, title, wf, hf, mx, my, idle_time);
@@ -235,28 +238,148 @@ fn render_multiplayer(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idl
     let _ = renderer.render_frame([0.09, 0.11, 0.15, 1.0], None, false, 0.0, 0.0, 0.0, idle_time);
 }
 
+fn render_resource_packs(app: &mut TuffApp, wf: f32, hf: f32, mx: f32, my: f32, idle_time: f32) {
+    let renderer = app.renderer.as_mut().unwrap();
+    renderer.draw_rect(0.0, 0.0, wf, hf, [0.09, 0.11, 0.15, 1.0]);
+    let title = "Select Resource Pack";
+    let tw = renderer.measure_text(title, 2.0);
+    renderer.draw_text(title, (wf - tw) * 0.5, 28.0, 2.0, [1.0; 4]);
+
+    let list_x = wf * 0.5 - 220.0;
+    let mut y = 84.0;
+    let def_rect = Rect { x: list_x, y, w: 440.0, h: 36.0 };
+    renderer.draw_rect(
+        def_rect.x, def_rect.y, def_rect.w, def_rect.h,
+        if app.active_pack.is_none() { [0.22, 0.34, 0.24, 0.95] } else { [0.14, 0.16, 0.20, 0.9] },
+    );
+    renderer.draw_text("Default (Minecraft 1.8.9)", def_rect.x + 12.0, def_rect.y + 11.0, 1.3, [1.0; 4]);
+    y += 44.0;
+
+    for (idx, pack) in app.available_packs.iter().enumerate() {
+        let row = Rect { x: list_x, y, w: 440.0, h: 36.0 };
+        let active = app.active_pack == Some(idx);
+        renderer.draw_rect(
+            row.x, row.y, row.w, row.h,
+            if active { [0.22, 0.34, 0.24, 0.95] } else if row.contains(mx, my) { [0.17, 0.20, 0.26, 0.95] } else { [0.14, 0.16, 0.20, 0.9] },
+        );
+        renderer.draw_text(&pack.name, row.x + 12.0, row.y + 11.0, 1.3, [1.0; 4]);
+        y += 44.0;
+    }
+
+    let back = Rect { x: wf * 0.5 - 100.0, y: hf - 72.0, w: 200.0, h: 28.0 };
+    renderer.draw_vanilla_button(back.x, back.y, back.w, back.h, "Done", back.contains(mx, my), false);
+    let _ = renderer.render_frame([0.09, 0.11, 0.15, 1.0], None, false, 0.0, 0.0, 0.0, idle_time);
+}
+
 fn render_in_game(app: &mut TuffApp, wf: f32, hf: f32) {
     let renderer = app.renderer.as_mut().unwrap();
+
+    // Crosshair
     let cx = wf * 0.5;
     let cy = hf * 0.5;
     renderer.draw_rect(cx - 8.0, cy - 1.0, 16.0, 2.0, [1.0, 1.0, 1.0, 0.85]);
     renderer.draw_rect(cx - 1.0, cy - 8.0, 2.0, 16.0, [1.0, 1.0, 1.0, 0.85]);
 
+    // Hotbar (9 slots) + Health & Food bars
+    let hb_w = 270.0;
+    let hb_x = (wf - hb_w) * 0.5;
+    let hb_y = hf - 38.0;
+    renderer.draw_rect(hb_x, hb_y, hb_w, 30.0, [0.05, 0.05, 0.07, 0.78]);
+    let slot_w = hb_w / 9.0;
+    for i in 0..9 {
+        let sx = hb_x + i as f32 * slot_w;
+        if i == app.client_state.held_slot {
+            renderer.draw_rect(sx, hb_y, slot_w, 30.0, [0.85, 0.85, 0.90, 0.35]);
+        }
+        if let Some(item) = &app.client_state.inventory[36 + i] {
+            let txt = format!("{}x{}", item.item_id, item.count);
+            renderer.draw_text(&txt, sx + 3.0, hb_y + 10.0, 0.9, [1.0; 4]);
+        }
+    }
+    let hp_txt = format!("HP: {:.0}/20   Food: {}/20", app.client_state.health, app.client_state.food);
+    renderer.draw_text(&hp_txt, hb_x, hb_y - 16.0, 1.15, [0.95, 0.35, 0.35, 1.0]);
+
+    // Chat log (bottom-left)
+    let chat_start = app.client_state.chat_log.len().saturating_sub(8);
+    let mut cy_chat = hf - 180.0;
+    for line in &app.client_state.chat_log[chat_start..] {
+        renderer.draw_rect(8.0, cy_chat - 2.0, (wf * 0.48).min(520.0), 16.0, [0.0, 0.0, 0.0, 0.45]);
+        renderer.draw_text(line, 12.0, cy_chat, 1.1, [1.0; 4]);
+        cy_chat += 16.0;
+    }
+    if app.chat_open {
+        renderer.draw_rect(8.0, hf - 28.0, (wf * 0.55).min(560.0), 20.0, [0.0, 0.0, 0.0, 0.78]);
+        let prompt = format!("> {}_", app.chat_buffer);
+        renderer.draw_text(&prompt, 12.0, hf - 23.0, 1.2, [1.0; 4]);
+    }
+
+    // Scoreboard sidebar (right)
+    if let Some(obj_name) = &app.client_state.scoreboard.sidebar_objective {
+        let title = app
+            .client_state
+            .scoreboard
+            .objectives
+            .get(obj_name)
+            .map(|s| strip_mc_codes(s))
+            .unwrap_or_else(|| obj_name.clone());
+        if let Some(scores) = app.client_state.scoreboard.scores.get(obj_name) {
+            let mut rows: Vec<(&String, &i32)> = scores.iter().collect();
+            rows.sort_by(|a, b| b.1.cmp(a.1));
+            let sb_w = 190.0;
+            let sb_x = wf - sb_w - 8.0;
+            let sb_y = hf * 0.32;
+            renderer.draw_rect(sb_x, sb_y, sb_w, 22.0 + rows.len().min(12) as f32 * 14.0, [0.0, 0.0, 0.0, 0.5]);
+            renderer.draw_text(&title, sb_x + 6.0, sb_y + 4.0, 1.1, [1.0, 0.9, 0.4, 1.0]);
+            for (i, (k, v)) in rows.into_iter().take(12).enumerate() {
+                let line = format!("{} {}", strip_mc_codes(k), v);
+                renderer.draw_text(&line, sb_x + 6.0, sb_y + 20.0 + i as f32 * 14.0, 1.0, [1.0; 4]);
+            }
+        }
+    }
+
+    // Tab list (hold Tab)
+    if app.pressed_keys.contains(&KeyCode::Tab) && !app.client_state.tab_list.is_empty() {
+        let count = app.client_state.tab_list.len().min(20);
+        let tw = 260.0;
+        let tx = (wf - tw) * 0.5;
+        renderer.draw_rect(tx, 24.0, tw, 12.0 + count as f32 * 14.0, [0.0, 0.0, 0.0, 0.68]);
+        for (i, entry) in app.client_state.tab_list.values().take(20).enumerate() {
+            let line = format!("{}  {}ms", entry.name, entry.ping);
+            renderer.draw_text(&line, tx + 8.0, 30.0 + i as f32 * 14.0, 1.05, [1.0; 4]);
+        }
+    }
+
     let coords = format!(
-        "XYZ: {:.2} / {:.2} / {:.2}  Chunks: {}",
-        app.physics.x, app.physics.y, app.physics.z, app.world.chunks.len()
+        "XYZ: {:.2} / {:.2} / {:.2}  Chunks: {}  Players: {}",
+        app.physics.x, app.physics.y, app.physics.z,
+        app.world.chunks.len(),
+        app.client_state.remote_players.len()
     );
-    renderer.draw_text(&coords, 8.0, 8.0, 1.3, [1.0; 4]);
+    renderer.draw_text(&coords, 8.0, 8.0, 1.2, [1.0; 4]);
 
     let pt = (app.tick_accum.as_secs_f32() / 0.05).clamp(0.0, 1.0) as f64;
     let cam_x = app.physics.prev_x + (app.physics.x - app.physics.prev_x) * pt;
     let cam_y = app.physics.prev_y + (app.physics.y - app.physics.prev_y) * pt + app.physics.eye_height();
     let cam_z = app.physics.prev_z + (app.physics.z - app.physics.prev_z) * pt;
 
+    let remote_draws: Vec<RemotePlayerDraw> = app
+        .client_state
+        .remote_players
+        .values()
+        .map(|rp| RemotePlayerDraw {
+            x: rp.x as f32,
+            y: rp.y as f32,
+            z: rp.z as f32,
+            yaw: rp.yaw,
+            pitch: rp.pitch,
+        })
+        .collect();
+
     let _ = renderer.render_world_frame(
         Vec3::new(cam_x as f32, cam_y as f32, cam_z as f32),
         app.physics.yaw,
         app.physics.pitch,
+        &remote_draws,
     );
 }
 
