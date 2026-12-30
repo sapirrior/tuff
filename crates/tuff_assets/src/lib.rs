@@ -1,5 +1,8 @@
 //! Minecraft 1.8.9 jar and resource pack asset loader.
 
+pub mod block_atlas;
+pub use block_atlas::BlockAtlas;
+
 use image::ImageFormat;
 use std::fs::File;
 use std::io::Read;
