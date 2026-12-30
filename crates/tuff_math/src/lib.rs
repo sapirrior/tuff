@@ -3,6 +3,7 @@
 pub mod aabb;
 pub mod math_helper;
 pub mod physics;
+pub mod raycast;
 
 use std::ops::{Add, Mul, Sub};
 
