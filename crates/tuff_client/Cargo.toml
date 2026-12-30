@@ -9,4 +9,7 @@ license.workspace = true
 winit.workspace = true
 tuff_auth = { path = "../tuff_auth" }
 tuff_assets = { path = "../tuff_assets" }
+tuff_math = { path = "../tuff_math" }
+tuff_protocol = { path = "../tuff_protocol" }
+tuff_world = { path = "../tuff_world" }
 tuff_render = { path = "../tuff_render" }
